@@ -1,0 +1,158 @@
+<!doctype html><meta charset=utf-8><title>Hearth • Jordan Valley</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#182929;color:#faf1d6;font:16px/1.5 system-ui;overflow:hidden}canvas{display:block;touch-action:none}header,article,footer{position:absolute;background:#132626f5;border:1px solid #b49a65;box-shadow:0 8px 32px #0006}
+header{top:0;width:100%;display:flex;justify-content:center;flex-wrap:wrap}button,select{font:inherit;color:inherit;background:#294341;border:1px solid #77806a;padding:8px 13px;cursor:pointer;border-radius:4px;margin:3px}header button{font-size:clamp(12px,1vw,20px);background:none;border:0;border-right:1px solid #ffffff21;line-height:1.35;flex:auto;margin:0;padding:9px 4px}
+button:hover,.gold{background:#e5c283;color:#112527}button:disabled{opacity:.5;cursor:default}article{left:50%;top:54%;transform:translate(-50%,-50%);width:min(580px,94vw);padding:28px;max-height:79vh;overflow:auto;border-radius:9px}footer{bottom:18px;left:50%;transform:translateX(-50%);padding:8px 16px;max-width:85%;pointer-events:none}h1,h2{font:36px Georgia;margin:10px 0;color:#f2d699}h2{font-size:23px}small{letter-spacing:2px;color:#ceb789}p{color:#d1dfd7}b{color:#ebce93}button:hover b{color:inherit}label{display:flex;justify-content:space-between}input{accent-color:#dbb86d;width:100%}.pie{float:right;width:94px;height:94px;border-radius:50%;margin:20px 0 0 24px}.row{border-top:1px solid #ffffff26;padding:9px 0}.x{float:right}progress{accent-color:#dfbd78;width:100%}
+</style>
+<canvas id="map"></canvas><header id="bar"></header><article id="panel"></article><footer id="note" hidden></footer>
+<script>
+const map=document.getElementById("map"),$=id=>document.getElementById(id),ctx=$('map').getContext('2d'),bg=new Image(),P=$('panel'),D=Math.hypot,clamp=(v,l,h)=>Math.max(l,Math.min(v,h)),dist=(a,b)=>D((a.x-b.x)/104,(a.y-b.y)/83),sum=a=>a.reduce((x,y)=>x+y,0)
+let tiles=[],s,zoom=1,cx=1280,cy=720,drag,timer
+for(let r=0;r<19;r++)for(let q=0;q<25;q++){
+ let x=60+104*(q+r%2/2),y=60+r*72,d=Math.abs(x-1310-85*Math.sin(y/151)),type=x<280-y*.13+65*Math.sin(y/270)||((x-1340)/118)**2+((y-1440)/360)**2<1?'Water':d<160?'Floodplain':x<735?'Woodland':d<560?'Highland':'Steppe'
+ tiles.push({x,y,type,id:r*25+q,rare:type=='Highland'&&(q+r)%3==0})
+}
+const names=['Science','Culture','Religion','Economy'],fields=['Cultivation','Craft','Navigation','Health'],tech=['Cultivated grain','Fired clay','River craft','Herbal care','Irrigation','Kiln firing','River transport','Clean wells'],effects=['Higher food yields','Larger stores and tower construction','Wider exploration','Lower mortality','Better harvests','Faster building','Lower transport costs','Improved health'],buildings=['Teaching circle','Monument','Shrine','Exchange ground','Training ground','Housing','Storage']
+function button(t,a,c=''){return '<button class="'+c+'" onclick="'+a+'">'+t+'</button>'}
+function show(t,h,close=true){P.hidden=false;P.innerHTML=(close?button('×','hide()','x'):'')+'<small>HEARTH　 /　 THE LEVANT</small><h1>'+t+'</h1>'+h;P.scrollTop=0}
+function hide(){P.hidden=true}
+function toast(t){$('note').textContent=t;$('note').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('note').hidden=true,4500)}
+function menu(){show('Hearth', '<p>Jordan Valley　·　10,000 BCE</p><p>Guide 42 people through changing generations. Keep the hearth alive and raise a stone tower. This regional sandbox continues after the tower is built.</p>'+button('Jericho springs','start(337)','gold')+button('Upper Jordan','start(137)')+'<p>Choose a starting foundation</p><select id="foundation"><option>Communal stores</option><option>Sacred gathering</option><option>Teaching circle</option></select><p>Illustrative prehistoric geography and communities. Drag to travel, scroll to zoom, click land to inspect. Enter advances time. Esc opens settings.</p>'+button('Load autosave','restore()')+(s?button('Resume','hide()'):''),false)}
+function start(i){
+ let b=[0,0,0,0,0,0,0];b[[6,2,0][ $('foundation').selectedIndex]]=1
+ s={home:i,towns:[i],pop:42,food:19,mat:12,flint:0,happy:60,year:10000,turn:1,left:0,main:[75,15,10],work:[57,18,10,15],mind:[40,20,15,25],study:[40,30,15,15],b,k:[0,0,0,0],known:[],land:{},roads:{},claims:[],fog:2.9,history:[],tower:0,share:0,focus:false,delta:0,neighbors:[{id:233,name:'Hill clans'},{id:313,name:'Reed people'},{id:i==337?137:337,name:'Spring keepers'}].map(n=>({...n,pop:48,war:false,active:false}))}
+ for(let t of tiles)if(dist(t,tiles[i])<1.3)s.land[t.id]=true
+ center();hide();refresh();toast('Open Population to set priorities or Advisor for guidance.')}
+function center(){cx=tiles[s.home].x;cy=tiles[s.home].y;zoom=Math.max(.65,innerHeight/850)}
+const known=i=>s.known.includes(i),near=t=>Math.min(...s.towns.map(j=>dist(t,tiles[j]))),visible=t=>near(t)<=s.fog,contacts=()=>s.neighbors.filter(n=>visible(tiles[n.id])),occupied=t=>s.neighbors.some(n=>n.id==t.id),span=()=>Math.max(.25,100*Math.pow(.5,(10000-s.year)/2150)),date=()=>Math.ceil(s.year>0?s.year:1-s.year)+(s.year>0?' BCE':' CE')
+function rates(){return s.mind.map((v,i)=>s.pop*s.main[1]*v/10000*(1+Math.sqrt(s.b[i])*.4))}
+function record(t){s.history.unshift(date()+' · '+t)}
+function tick(dt){
+ let p=s.pop,w=p*s.main[0]/100,[f,m,r,c]=s.work.map(v=>w*v/100),a=rates(),fert=0,rare=0,wood=0
+ for(let id in s.land){
+ let t=tiles[id],d=near(t),road=s.roads[id]||0,eff=1/(1+d*.45/(1+road*2+Number(known(6))))
+ s.roads[id]=Math.min(1,road+dt*w*eff/3600)
+ fert+=eff*(t.type=='Floodplain'?1.5:t.type=='Highland'?.4:.85);wood+=eff*(t.type=='Woodland'?2:1);rare+=t.rare?eff:0
+ }
+ let yieldRate=(2.75+.65*known(0)+.5*known(4))*(1+.05*Math.sqrt(s.b[3])),limit=fert*(13+5*known(0)+5*known(4)),harvest=Math.min(limit,f*yieldRate)
+ if(s.food+dt*(harvest-p)<p*.06&&harvest<p){
+ let extra=Math.max(0,Math.min((Math.min(limit,p)-harvest)/yieldRate,w-f)),ratio=1-extra/(w-f||1);m*=ratio;r*=ratio;c*=ratio;harvest=Math.min(limit,(f+extra)*yieldRate)
+ if(!s.emergency){record('Starvation risk · temporary food labor mobilized');s.emergency=true}
+ }else if(s.emergency){record('Emergency ended · allocations restored');s.emergency=false}
+ let deficit=Math.max(0,p-harvest-s.food/dt)/p
+ s.food=clamp(s.food+(harvest-p-.18*s.food)*dt,0,p*(.5+.22*Math.sqrt(s.b[6])+.5*known(1)))
+ s.mat=Math.min(p*10,s.mat+Math.min(m*1.6,wood*3)*dt);s.flint=Math.min(p*2,s.flint+Math.min(r,rare*2)*dt)
+ let labor=c*.032*dt*(1+.4*known(5)),share=s.tower>=100?0:s.share/100,tower=Math.min(100-s.tower,labor*share*4,s.mat/2,s.flint*5)
+ s.tower+=tower;s.mat-=tower*2;s.flint-=tower/5
+ if(tower&&s.tower>=100){record('The stone tower stands!');s.share=0}
+ let demand=[...a,p*s.main[2]/100,p/5,p/9].map((v,i)=>v/(1+s.b[i])),work=Math.min(labor*(1-share),s.mat/6)
+ s.mat-=work*6;s.b=s.b.map((v,i)=>v+work*demand[i]/sum(demand))
+ let war=s.neighbors.some(n=>n.war)
+ s.happy=clamp(Math.round(50+12*Math.min(1,s.food/p)+Math.sqrt(s.b[1]+s.b[2])*4+Math.min(5,s.flint)-20*war-40*deficit-18*Math.max(0,p/(48+12*s.b[5])-1)-Math.max(0,s.main[0]-80)),0,100)
+ let change=p*(.003+.0006*known(3)+.0005*known(7)-.003*p/Math.min(50+s.b[5]*15,limit*.69)-deficit*.2-.002*war)
+ for(let n of s.neighbors){
+ if(!n.active){n.pop=48+(10000-s.year)*.022;continue}
+ n.pop+=n.pop*.002*(1-n.pop/135)*dt
+ if(!n.war&&!n.closed){let move=clamp((s.happy-57)/650,-p*.002,Math.min(n.pop*.002,Math.max(0,50+s.b[5]*15-p)));n.pop-=move*dt;change+=move}
+ }
+ s.pop=Math.max(0,p+change*dt);s.year-=dt;s.fog+=dt*(.003+.002*known(2)+a[1]*.0002)
+ for(let i=0;i<4;i++){
+ s.k[i]+=dt*(Math.sqrt(a[0])*s.study[i]/100+.012)
+ let j=known(i)?i+4:i
+ if(!known(j)&&s.k[i]>=(j<4?165:2250)&&(i!=2||fert>2)&&(j!=4||known(1))){s.known.push(j);record(tech[j]+' • '+effects[j])}
+ }
+ if(Object.keys(s.land).length<5+p/17+(10000-s.year)/230+s.b[1]){
+ let score=t=>near(t)-(s.claims.includes(t.id)?2:0)-(t.type=='Floodplain'?.2:0)
+ let t=tiles.filter(t=>visible(t)&&!occupied(t)&&t.type!='Water'&&!s.land[t.id]&&!s.neighbors.some(n=>n.dispute===t.id)&&Object.keys(s.land).some(j=>dist(t,tiles[j])<1.1)).sort((a,b)=>score(a)-score(b))[0]
+ if(t){s.land[t.id]=true;s.claims=s.claims.filter(j=>j!=t.id)}
+ }
+}
+function advance(){
+ if(s.pop<1)return menu()
+ hide();let before=s.history.length,p=s.pop
+ if(!s.left)s.left=span()
+ while(s.left>1e-8){let dt=Math.min(1,s.left),old=s.emergency;tick(dt);s.left-=dt;if(s.pop<1||(!old&&s.emergency))break}
+ if(s.left<1e-8){s.turn++;s.left=0}
+ s.delta=Math.round(s.pop)-Math.round(p);refresh()
+ if(s.pop<1)return show('The hearth went cold',button('New game','menu()'),false)
+ if(s.history.length>before)show(s.left?'A decision is needed':'Across generations',s.history.slice(0,s.history.length-before).map(h=>'<p>'+h+'</p>').join('')+button('Population','pies()')+button('Return to valley','hide()','gold'))
+}
+function refresh(){
+ let step=s.left||span()
+ $('bar').innerHTML=button('◆ '+s.turn+'<br>'+date(),'center();draw()')+button('Population<br>'+Math.round(s.pop)+' ('+(s.delta>0?'+':'')+s.delta+')','pies()')+button('Food<br>'+Math.floor(365*s.food/(s.pop||1))+' days','stores()')+button('Happiness<br>'+s.happy,'town()')+button('Resources<br>Production','stores()')+names.map((n,i)=>button(n+'<br>+'+(rates()[i]*step).toFixed(1),'ideas('+i+')')).join('')+button('Settlements<br>'+s.towns.length,'town()')+button('Diplomacy<br>'+contacts().length,'dip()')+button('Advisor','advice()')+button((s.left?'Resume':'Advance')+' ›<br>'+step.toFixed(1)+' yr','advance()','gold')
+ draw();try{localStorage.hearth=JSON.stringify(s)}catch{toast('Autosave unavailable. Export a save via Esc.')}
+}
+const groups={main:['Workers','Thinkers','Military'],work:['Food','Materials','Specialized','Construction'],mind:names,study:fields},colors=['#efbd71','#87c7be','#de8370','#b4b97c']
+function pies(g='main'){
+ show('Population',Object.keys(groups).map((k,i)=>button(['Society','Workers','Thinkers','Science'][i],"pies('"+k+"')",g==k?'gold':'')).join('')+'<div id="chart" class="pie"></div><p>Each chart divides its parent share. Adjusting a slice redistributes the rest.</p>'+groups[g].map((n,i)=>'<label id="l'+i+'"></label><input type="range" min="0" max="100" value="'+s[g][i]+'" oninput="adjust(\''+g+'\','+i+',+this.value)">').join('')+button('Done','hide()','gold'))
+ chart(g)
+}
+function adjust(g,i,v){
+ let a=s[g],rest=a.map((x,j)=>i==j?0:100-a[i]?x:1),base=sum(rest),rem=100-v
+ a[i]=v
+ rest.forEach((x,j)=>{if(x){a[j]=Math.round(rem*x/base);rem-=a[j];base-=x}})
+ chart(g);refresh()
+}
+function chart(g){let x=0;$('chart').style.background='conic-gradient('+s[g].map((v,i)=>{let old=x;x+=v;$('l'+i).innerHTML='<span style="color:'+colors[i]+'">● '+groups[g][i]+'</span>'+v+'%';P.querySelectorAll('input')[i].value=v;return colors[i]+' '+old+'% '+x+'%'}).join(',')+')'}
+function ideas(i){show(names[i],'<p>'+['Your people learn through practice and study.','Shared traditions encourage expansion and contentment.','Gatherings strengthen community happiness.','Exchange improves food distribution. Barter is available.'][i]+'</p>'+button('Allocate effort',i?"pies('mind')":"pies('study')")+'<h2>'+buildings[i]+' · '+s.b[i].toFixed(2)+'</h2>'+(i?'':'<h2>Known discoveries</h2>'+s.known.map(j=>tech[j]+' — '+effects[j]).join('<br>')))}
+function stores(){show('Stores & construction','Food '+Math.round(s.food*365)+' person-days · Materials '+Math.floor(s.mat)+' · Flint '+Math.floor(s.flint)+'<p>Construction effort is shared across buildings according to demand. Busy routes improve automatically.</p>'+button('Assign workers',"pies('work')")+buildings.map((b,i)=>'<div class="row">'+b+' <b style="float:right">'+s.b[i].toFixed(2)+'</b></div>').join('')+(known(1)?'<h2>Wonder · Stone tower</h2><progress max="100" value="'+s.tower+'"></progress>'+(s.tower>=100?'Completed':'200 materials and 20 flint total · '+s.share+'% of labor<br>'+[0,25,50,75].map(v=>button(v+'%','s.share='+v+';refresh();stores()')).join('')):''))}
+function town(){show('Settlements','<p>Happiness '+s.happy+'/100 · Food, housing, war, workload, goods and gatherings shape migration. Population and stores are shared in this regional build.</p>'+s.towns.map((j,i)=>button(i?'Outpost '+j:'Hearth','cx=tiles['+j+'].x;cy=tiles['+j+'].y;hide();draw()')).join('')+'<p>Choose expansion to enable founding on controlled land with at least 60 people and 40 materials.</p>'+button(s.focus?'Focus · Expansion':'Focus · Internal','s.focus=!s.focus;refresh();town()')+button('Population','pies()'))}
+function advice(){
+ let t=tiles.filter(t=>visible(t)&&t.rare&&!s.land[t.id]).sort((a,b)=>near(a)-near(b))[0]
+ show('Council advice','<p>'+(s.food<s.pop*.2?'Food is precarious. Increase food labor and secure fertile ground.':'The spring supports foragers. Study cultivation to sustain more families.')+'</p>'+(t?'<p>Flint in the hills could support monumental work. A claim near another group risks a dispute.</p>'+button('Inspect nearest flint','inspect('+t.id+')'):'')+'<h2>Community record</h2>'+s.history.map(h=>'<div class="row">'+h+'</div>').join(''))}
+function inspect(j){
+ let t=tiles[j];if(!visible(t))return toast('Beyond known routes')
+ if(occupied(t))return dip()
+ let held=s.land[j],claim=s.claims.includes(j)
+ show(t.type,(t.rare?'Flint · ':'')+(held?'Controlled · Route '+Math.floor(100*(s.roads[j]||0))+'%':claim?'Claimed · pending control':'Outside territory')+'<p>'+near(t).toFixed(1)+' hexes from settlement</p>'+(held&&s.focus&&near(t)>1.2&&s.pop>=60&&s.mat>=40?button('Found settlement','s.mat-=40;s.towns.push('+j+');hide();refresh()'):!held&&!claim&&t.type!='Water'?button('Claim land','claimLand('+j+')'):''))
+}
+function claimLand(j){s.claims.push(j);let n=contacts().find(n=>dist(tiles[n.id],tiles[j])<2.2);if(n){n.active=true;n.dispute=j;record(n.name+' dispute your claim');toast('Disputed · see Diplomacy')}hide();refresh()}
+function dip(){show('Diplomacy',contacts().map(n=>{
+ let a='act('+n.id+',',strength=s.pop*s.main[2]/100*(1+.2*Math.sqrt(s.b[4]))
+ return '<h2>'+n.name+'</h2>'+(n.active?'Interacting':'Peaceful contact')+' · '+(n.war?'War':'Peace')+'<p>Estimate · '+(strength>n.pop*.15+near(tiles[n.id])?'Favorable':'Dangerous')+' campaign from nearest settlement.</p>'+(n.dispute?button('Withdraw claim',a+'3)'):'')+(n.war?button('Attack',a+'2)'):button('Trade 10 materials for 2 flint',a+'0)'))+button(n.war?'Make peace':'Declare war',a+'1)')
+ }).join('')||'Your scouts have yet to meet another community.')}
+function act(id,k){
+ let n=s.neighbors.find(n=>n.id==id)
+ if(k==0){if(s.mat<10||n.trade==s.turn)return toast('Requires 10 materials · once per turn');s.mat-=10;s.flint+=2;n.trade=s.turn}
+ if(k==1)n.war=!n.war
+ if(k==2){if(n.battle==s.turn||s.main[2]==0)return toast('Allocate soldiers · one campaign per turn')
+ let win=s.pop*s.main[2]/100*(1+.2*Math.sqrt(s.b[4]))>n.pop*.15+near(tiles[id])
+ s.pop*=win?.98:.9;n.pop*=win?.8:.97;n.battle=s.turn;if(win){s.mat+=15;n.war=false;delete n.dispute}
+ toast(win?'Victory · recovered 15 materials':'Retreat · population losses')}
+ if(k==3){s.claims=s.claims.filter(j=>j!=n.dispute);delete n.dispute}
+ n.active=true;refresh();dip()
+}
+function draw(){
+ if(!bg.naturalWidth)return
+ let w=innerWidth,h=innerHeight,d=devicePixelRatio
+ if(map.width!=Math.round(w*d)||map.height!=Math.round(h*d)){map.width=w*d;map.height=h*d;map.style.width=w+'px';map.style.height=h+'px'}
+ zoom=clamp(zoom,Math.max(w/2720,h/1460),3.5);cx=clamp(cx,w/2/zoom,2720-w/2/zoom);cy=clamp(cy,h/2/zoom,1460-h/2/zoom)
+ let g=ctx;g.setTransform(d*zoom,0,0,d*zoom,d*(w/2-cx*zoom),d*(h/2-cy*zoom));g.drawImage(bg,0,0)
+ if(!s)return
+ for(let t of tiles){
+ let {x,y,id}=t,own=s.land[id],seen=visible(t),claim=s.claims.includes(id)
+ g.beginPath();for(let j=0;j<6;j++){let a=j*Math.PI/3;g.lineTo(x+60*Math.sin(a),y+48*Math.cos(a))}g.closePath()
+ g.fillStyle=seen?own?'#ffe08627':'#00000000':'#102a32b8';g.fill()
+ g.strokeStyle=own||claim?'#ffdf83':'#fffde337';g.lineWidth=own||claim?2:1;g.setLineDash(claim?[6,5]:[]);g.stroke();g.setLineDash([])
+ if(!seen)continue
+ if(t.rare){g.fillStyle='#182731';g.beginPath();g.arc(x,y,13,0,7);g.fill();g.fillStyle='#fee3a2';g.font='18px Georgia';g.textAlign='center';g.fillText('◆',x,y+6)}
+ if(own&&s.roads[id]>.05){let u=tiles[s.towns.slice().sort((a,b)=>dist(t,tiles[a])-dist(t,tiles[b]))[0]];g.beginPath();g.moveTo(u.x,u.y);g.lineTo(x,y);g.strokeStyle='#724926aa';g.lineWidth=1+s.roads[id]*3;g.stroke()}
+ }
+ for(let n of [...contacts(),...s.towns.map((id,i)=>({id,name:i?'Outpost':'Hearth',own:true}))]){
+ let {x,y}=tiles[n.id];g.save();g.translate(x,y)
+ for(let i=0;i<(n.own?Math.min(20,5+Math.floor(sum(s.b))):6);i++){
+ let a=Math.cos(i*2.4)*Math.sqrt(i)*10,b=Math.sin(i*2.4)*Math.sqrt(i)*7
+ g.fillStyle='#32261977';g.fillRect(a-6,b-5,22,10);g.fillStyle='#edd6a8';g.fillRect(a-8,b-10,16,11);g.fillStyle='#684534';g.fillRect(a-2,b-6,4,7);g.fillStyle=i%2?'#b76535':'#905129';g.beginPath();g.moveTo(a-11,b-9);g.lineTo(a,b-21);g.lineTo(a+11,b-9);g.fill()}
+ g.fillStyle='#112727';g.fillRect(-66,-60,132,25);g.fillStyle=n.own?'#ffdd93':'white';g.font='bold 15px Georgia';g.textAlign='center';if(n.id===s.home&&s.tower>0){let h=s.tower*.46;g.fillStyle='#967858';g.fillRect(22,-h,16,h);g.fillStyle='#edd5a2';g.fillRect(22,-h,7,h);g.fillStyle='#ffdd93'}
+ g.fillText(n.name+(n.own?' · '+Math.round(s.pop):''),0,-42);g.restore()
+ }}
+map.onpointerdown=e=>{drag=[e.clientX,e.clientY,cx,cy];map.setPointerCapture(e.pointerId)}
+map.onpointermove=e=>{if(drag&&s){cx=drag[2]+(drag[0]-e.clientX)/zoom;cy=drag[3]+(drag[1]-e.clientY)/zoom;draw()}}
+map.onpointerup=e=>{if(drag&&s&&D(e.clientX-drag[0],e.clientY-drag[1])<5){let t={x:cx+(e.clientX-innerWidth/2)/zoom,y:cy+(e.clientY-innerHeight/2)/zoom};inspect(tiles.slice().sort((a,b)=>dist(a,t)-dist(b,t))[0].id)}drag=null}
+map.onwheel=e=>{zoom*=Math.exp(-e.deltaY*.001);draw()}
+function restore(raw){try{let v=JSON.parse(raw||localStorage.hearth);if(/[<>&]/.test(JSON.stringify(v))||!Array.isArray(v?.towns)||!v.towns.every(Number.isInteger)||!v.neighbors?.every(n=>Number.isInteger(n.id))||!v.main||!tiles[v.home])throw Error();s=v;center();hide();refresh()}catch{toast('No valid save found')}}
+function save(){let a=document.createElement('a');a.download='Hearth.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(s)]));a.click()}
+function settings(){show('Settings',button('Resume','hide()')+button('Export save','save()')+button('New game','menu()')+'<p>Import a saved campaign</p><input type=file accept=".json" onchange="this.files[0].text().then(restore)">')}
+onkeydown=e=>{if(!s)return;if(e.key=='Escape')P.hidden?settings():hide();if(e.key=='Enter'&&P.hidden){e.preventDefault();advance()}}
+onresize=draw;bg.onload=draw;bg.src='valley.webp';menu()
+</script>
